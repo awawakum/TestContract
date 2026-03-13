@@ -1,42 +1,62 @@
-# Tech interview smart contracts coding problem
+# Token — Mintable ERC-20 with ETH Dividends
 
-This is a Solidity coding problem for tech interviews. It is designed to take **no more than a few hours**.
+## Overview
 
-## Getting setup
+ERC-20 token backed 1:1 by ETH (similar to Wrapped ETH) with a dividend distribution system.
 
-Ensure you have installed:
+Users mint tokens by depositing ETH and can burn their token balance to get the equivalent ETH back. Token holders receive dividend payments in ETH proportional to their token balance relative to the total supply.
 
-- [Node.js](https://nodejs.org/) **v20+**
-- [Hardhat](https://hardhat.org/) (already included as a dev dependency)
+## How to run
 
-## Instructions
+```bash
+npm install
+npm run test
+```
 
-### 1. Setup
+All 11 tests should pass.
 
-Clone the repo locally and install the NPM dependencies using npm:
+## Solution
 
-### 2. Task
+### Key challenge — tracking token holders
 
-**You only need to write code in the `Token.sol` file. Please ensure all the unit tests pass to successfully complete this part.**
+The main technical challenge was efficiently tracking token holder addresses in order to assign dividend payouts with minimal gas cost.
 
-The contracts consist of a mintable ERC-20 `Token` (which is similar to a _Wrapped ETH_ token). Callers mint tokens by depositing ETH. They can then burn their token balance to get the equivalent amount of deposited ETH back.
+I used two data structures together:
 
-In addition, token holders can receive dividend payments in ETH in proportion to their token balance relative to the total supply. Dividends are assigned by looping through the list of holders.
+- `address[] _holders` — array of holder addresses, used for iteration in `recordDividend()`
+- `mapping(address => uint256) _holderIndex` — maps each address to its position in the array, used for O(1) lookup
 
-Dividend payments are assigned to token holders' addresses. This means that even if a token holder were to send their tokens to somebody else later on or burn their tokens, they would still be entitled to the dividends they accrued whilst they were holding the tokens. 
+This gives O(1) for both adding and removing holders regardless of list size.
 
-You will thus need to **efficiently** keep track of individual token holder addresses in order to assign dividend payouts to holders with minimal gas cost.
+For removal I used the **swap-and-pop** technique — instead of shifting all elements (which would be O(n)), I place the last element in the position of the removed one and pop the last. This keeps removal at O(1).
 
-For a clearer understanding of how the code is supposed to work please refer to the tests in the `test` folder.
+### Dividends are independent of token balance
 
-Your Solution must pass the test: `npm run test` - run the tests (Hardhat)
+Dividends are stored in a separate mapping `_withdrawableDividend`, completely independent from `balanceOf`. This means that even if a token holder burns or transfers their tokens, their accumulated dividends remain and can still be withdrawn at any time.
 
-![Test Result](./test-result.png)
+### Security — checks-effects-interactions pattern
 
-### 3: Submission
+In `withdrawDividend()` and `burn()`, the internal balance is set to zero **before** sending ETH. This protects against reentrancy attacks — if a malicious contract tries to re-enter the function, the balance is already zero and the call will revert.
 
-Record a short [Loom video](https://www.loom.com) showing how it works, including the expected and actual behavior if you're testing.
+### Additional improvements
 
-### 4. Deadline
+On top of the task requirements I added:
 
-Please complete and submit the result within 1 ~ 2 hours unless otherwise discussed.
+- **ERC-20 events** — `Transfer` and `Approval` events are emitted on all balance changes. Required by the ERC-20 standard for compatibility with wallets and block explorers.
+- **Zero address checks** — all functions that accept an address parameter validate that it is not `address(0)`, preventing accidental loss of tokens or ETH.
+
+## Contract interface
+
+| Function | Description |
+|---|---|
+| `mint()` | Send ETH → receive equal amount of tokens |
+| `burn(dest)` | Burn all tokens → receive ETH back at `dest` |
+| `recordDividend()` | Send ETH to distribute among all current holders |
+| `withdrawDividend(dest)` | Withdraw accumulated dividends to `dest` |
+| `getNumTokenHolders()` | Returns count of holders with non-zero balance |
+| `getTokenHolder(index)` | Returns holder address at 1-based index |
+| `getWithdrawableDividend(address)` | Returns accumulated dividends for address |
+
+## Trade-offs
+
+The `recordDividend()` function iterates over all holders — O(n) gas cost. For a large number of holders this could hit the block gas limit. A more scalable solution would be a snapshot mechanism where dividends are calculated lazily on withdrawal, making `recordDividend()` O(1). However, the task explicitly required looping through holders, so this approach was kept intentionally.
