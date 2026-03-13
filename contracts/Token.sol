@@ -58,9 +58,8 @@ contract Token is IERC20, IMintableToken, IDividends {
 
   function transferFrom(address from, address to, uint256 value) external override returns (bool) {
     require(to != address(0), "Token: transfer to zero address");
-    uint256 allowed = _allowances[from][msg.sender];
-    require(allowed >= value, "Token: allowance exceeded");
-    _allowances[from][msg.sender] = allowed.sub(value);
+    // sub() reverts with message if allowance is exceeded — no separate require needed
+    _allowances[from][msg.sender] = _allowances[from][msg.sender].sub(value, "Token: allowance exceeded");
     _transfer(from, to, value);
     return true;
   }
@@ -128,8 +127,8 @@ contract Token is IERC20, IMintableToken, IDividends {
   // ─── Internal ─────────────────────────────────────────────────────────────
 
   function _transfer(address from, address to, uint256 value) internal {
-    require(balanceOf[from] >= value, "Token: insufficient balance");
-    balanceOf[from] = balanceOf[from].sub(value);
+    // sub() reverts with message if balance is insufficient — no separate require needed
+    balanceOf[from] = balanceOf[from].sub(value, "Token: insufficient balance");
     balanceOf[to] = balanceOf[to].add(value);
     if (balanceOf[from] == 0) _removeHolder(from);
     if (value > 0) _addHolder(to);
